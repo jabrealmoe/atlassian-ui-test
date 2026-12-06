@@ -1,0 +1,44 @@
+.PHONY: install anon smoke read api app write all lint doctor login clean
+
+# One suite, many tenants:  JIRA_ENV=staging make read
+ENV ?=
+ENV_PREFIX = $(if $(ENV),JIRA_ENV=$(ENV),)
+
+install:
+	uv sync
+	uv run playwright install chromium
+
+anon:
+	$(ENV_PREFIX) uv run pytest -m anon -v
+
+smoke:
+	$(ENV_PREFIX) uv run pytest -m smoke -v
+
+read:
+	$(ENV_PREFIX) uv run pytest -m "auth and read" -v
+
+api:
+	$(ENV_PREFIX) uv run pytest -m api -v
+
+app:
+	$(ENV_PREFIX) uv run pytest -m app -v
+
+write:
+	$(ENV_PREFIX) JIRA_ALLOW_WRITE=1 uv run pytest -m write -v
+
+# Unattended-safe sweep: read-only layers only, no mutations.
+all:
+	$(ENV_PREFIX) uv run pytest -v
+
+lint:
+	uv run ruff check .
+	uv run pytest --collect-only -q
+
+login:
+	uv run python scripts/login.py
+
+doctor:
+	$(ENV_PREFIX) uv run python scripts/doctor.py
+
+clean:
+	rm -rf artifacts .auth/traces .auth/video .pytest_cache .ruff_cache

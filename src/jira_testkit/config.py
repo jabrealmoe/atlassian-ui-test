@@ -1,0 +1,86 @@
+"""Central configuration, read from environment / .env.
+
+Every value has a safe default so that the anonymous suite runs with nothing set.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[2]
+AUTH_DIR = ROOT / ".auth"
+STATE_PATH = AUTH_DIR / "state.json"
+ARTIFACTS = ROOT / "artifacts"
+
+load_dotenv(ROOT / ".env", override=False)
+
+# Multi-environment support: JIRA_ENV=stage loads .env.stage on top of .env so the
+# same suite runs against dev / staging / prod tenants without editing code.
+_ENV_NAME = os.getenv("JIRA_ENV", "").strip()
+if _ENV_NAME:
+    _env_file = ROOT / f".env.{_ENV_NAME}"
+    if not _env_file.exists():
+        raise SystemExit(f"JIRA_ENV={_ENV_NAME} but {_env_file} does not exist")
+    load_dotenv(_env_file, override=True)
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    base_url: str = field(default_factory=lambda: os.getenv("JIRA_BASE_URL", "").rstrip("/"))
+    email: str = field(default_factory=lambda: os.getenv("JIRA_EMAIL", "").strip())
+    api_token: str = field(default_factory=lambda: os.getenv("JIRA_API_TOKEN", "").strip())
+    project_key: str = field(default_factory=lambda: os.getenv("JIRA_PROJECT_KEY", "").strip().upper())
+    allow_write: bool = field(default_factory=lambda: _bool("JIRA_ALLOW_WRITE", False))
+    # Destructive tests revoke server-side state (a real logout kills the stored
+    # session for the whole run), so they are opt-in.
+    allow_logout: bool = field(default_factory=lambda: _bool("JIRA_ALLOW_LOGOUT", False))
+    headless: bool = field(default_factory=lambda: _bool("JIRA_HEADLESS", True))
+    slow_mo: int = field(default_factory=lambda: int(os.getenv("JIRA_SLOW_MO", "0")))
+    timeout_ms: int = field(default_factory=lambda: int(os.getenv("JIRA_TIMEOUT_MS", "30000")))
+    nav_timeout_ms: int = field(default_factory=lambda: int(os.getenv("JIRA_NAV_TIMEOUT_MS", "60000")))
+    trace: bool = field(default_factory=lambda: _bool("JIRA_TRACE", False))
+    video: bool = field(default_factory=lambda: _bool("JIRA_VIDEO", False))
+    shot_on_fail: bool = field(default_factory=lambda: _bool("JIRA_SCREENSHOT_ON_FAIL", True))
+    env_name: str = field(default_factory=lambda: os.getenv("JIRA_ENV", "").strip())
+    # Marketplace/Forge apps: name to discover in the sidebar, or an explicit
+    # path (module URLs contain per-instance UUIDs, so never hardcode them).
+    app_name: str = os.getenv("JIRA_APP_NAME", "ScriptRunner").strip()
+    app_path: str = field(default_factory=lambda: os.getenv("JIRA_APP_PATH", "").strip())
+    # Several plugins at once:  JIRA_APPS="ScriptRunner=/jira/apps/<id>/<key>;Other=/jira/apps/<id>/<key>"
+    apps: str = field(default_factory=lambda: os.getenv("JIRA_APPS", "").strip())
+    app_views: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            v.strip() for v in os.getenv("JIRA_APP_VIEWS", "jql-search-view").split(",") if v.strip()
+        )
+    )
+    locale: str = os.getenv("JIRA_LOCALE", "en-US")
+    tz: str = os.getenv("JIRA_TIMEZONE", "America/New_York")
+    viewport_w: int = field(default_factory=lambda: int(os.getenv("JIRA_VIEWPORT_W", "1440")))
+    viewport_h: int = field(default_factory=lambda: int(os.getenv("JIRA_VIEWPORT_H", "900")))
+
+    @property
+    def has_api_creds(self) -> bool:
+        return bool(self.email and self.api_token)
+
+    @property
+    def has_session(self) -> bool:
+        return STATE_PATH.exists()
+
+    @property
+    def site_name(self) -> str:
+        host = self.base_url.split("//")[-1]
+        return host.split(".")[0] if host else ""
+
+
+settings = Settings()

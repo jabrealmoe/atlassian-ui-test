@@ -1,0 +1,322 @@
+<div align="center">
+
+# 🛰️ atlassian-ui-test
+
+**A Playwright test suite that pokes Atlassian Cloud in the places nobody documents —
+and then makes the REST API confirm it's telling the truth.**
+
+`uv` · `pytest` · `playwright` · Python 3.11+ · zero credentials required to start
+
+<br>
+
+<img src="assets/slop-free.svg" alt="Slop-Free Zone: machine-written code welcome, machine-invented facts rejected" width="920">
+
+</div>
+
+---
+
+## Why this exists
+
+Every Atlassian Cloud tenant is a snowflake with the same DNA. The markup shifts weekly,
+`data-testid`s come and go, a Forge app can return **HTTP 200 while displaying
+"404: Error" inside its own iframe**, and the release notes will mention none of it.
+
+This suite is built for that reality:
+
+- **Selectors are data, not code.** One registry maps each element to ordered candidates
+  (`data-testid` → ARIA/role → legacy id). A UI refactor breaks one line, not twenty tests.
+- **The API is the arbiter.** "Did it save?" is answered by REST — never by the DOM you
+  just clicked.
+- **Nothing is left behind.** Every work item, comment and attachment a test creates is
+  deleted in teardown, including when the test fails.
+- **Failure produces evidence.** DOM snapshot, screenshot, page metadata and (optionally)
+  a Playwright trace land in `artifacts/`.
+
+You point it at a site with one env var. You port it to another environment by editing
+another.
+
+---
+
+## 60-second start
+
+```bash
+git clone https://github.com/jabrealmoe/atlassian-ui-test.git
+cd atlassian-ui-test
+
+uv sync                              # venv + deps, from the committed uv.lock
+uv run playwright install chromium   # browser binaries (uses Chrome channel when present)
+cp .env.example .env                 # then fill in your site + credentials
+```
+
+```bash
+uv run pytest -m anon -v             # runs with NO credentials at all
+uv run python scripts/login.py       # log in once, in a real window
+uv run pytest -m "auth and read" -v  # read-only tour of the whole product
+uv run pytest -m api -v              # REST contract checks
+JIRA_ALLOW_WRITE=1 uv run pytest -m write -v   # creates and cleans up real work items
+```
+
+That's the whole ladder, cheap to expensive. Nothing after step 1 is required to get value
+out of step 1.
+
+---
+
+## Verified, not aspirational
+
+<!-- VERIFIED:RESULTS -->
+
+---
+
+## What it checks
+
+| Layer | File | What it actually asserts |
+|---|---|---|
+| **Smoke** | `test_00_smoke.py` | Site answers, no 5xx, the login page is a real form, the authenticated shell renders |
+| **Auth** | `test_10_auth.py` | Deep links survive the login round-trip, session cookie is `HttpOnly`/`Secure`, reload keeps the session, logout kills it, browser identity == API identity |
+| **Navigation** | `test_20_navigation.py` | Global nav entries exist, dialogs open and respond to Escape, quick search finds a known key, browser back/forward, deep links, unknown routes |
+| **Plugins** | `test_25_apps.py` | Forge/marketplace plugin pages: the iframe renders, shows **no in-frame error shell**, is cross-origin sandboxed, every configured view deep-links properly — parametrized per plugin |
+| **Read vs API** | `test_30_issues_read.py` | Summary, status, description (ADF!), comments and breadcrumbs compared to REST truth |
+| **Writes** | `test_40_issues_write.py` | Create via the modal, comment, transition, inline edit — each verified over REST afterwards |
+| **Attachments** | `test_45_attachments.py` | Upload metadata, downloaded bytes equal uploaded bytes, empty upload rejected, file visible on the issue |
+| **Search** | `test_50_search.py` | Exact key lookup returns one row, project scope respected, invalid JQL errors instead of exploding, results are deep-linkable |
+| **Projects** | `test_60_projects.py` | What the Spaces page lists vs. what `/project/search` returns |
+| **API contract** | `test_70_api_contract.py` | Payload shapes, full create→update→comment→transition→delete lifecycle, 400/401/404 bodies, pagination |
+| **Errors & escaping** | `test_80_errors_and_escaping.py` | Markup in user text never executes (stored-XSS probe), unicode/emoji round-trip, long text doesn't overflow, missing things 404 instead of 500 |
+| **Quality** | `test_90_quality.py` | Console errors, first-party 4xx/5xx, one `h1`, landmarks, accessible names on buttons, labels on inputs, keyboard reaches the primary action, no horizontal scroll at 1280/1024/768, load budget |
+
+## Markers
+
+| Marker | Meaning | Skipped when |
+|---|---|---|
+| `anon` | Works with zero credentials | never — this is your credential-free safety net |
+| `auth` | Needs a saved browser session | `.auth/state.json` is missing |
+| `api` | Needs email + API token | `JIRA_API_TOKEN` is empty |
+| `app` | Needs a Forge app module path | the app isn't found and `JIRA_APP_PATH` is unset |
+| `read` / `write` | Read-only / mutates state | `write` needs `JIRA_ALLOW_WRITE=1` |
+| `destructive` | Revokes server-side session state | `JIRA_ALLOW_LOGOUT=1` is not set |
+| `smoke` | Minimal must-pass set | never |
+
+Skips always state the remedy — never a bare `Skipped`:
+
+```
+SKIPPED [1] no .auth/state.json - run `uv run python scripts/login.py`
+SKIPPED [1] set JIRA_ALLOW_WRITE=1 to run mutating tests
+```
+
+---
+
+## Running against several environments
+
+Same suite, many tenants. Keep one file per environment and pick it with `JIRA_ENV`:
+
+```bash
+cp .env.example .env            # shared defaults (timeouts, viewport, app name)
+cp .env.example .env.staging    # JIRA_BASE_URL + credentials for staging
+cp .env.example .env.prod       # ... and for production
+
+JIRA_ENV=staging uv run pytest -m "anon or read" -v
+JIRA_ENV=prod    uv run pytest -m anon -v            # never mutate prod by accident
+```
+
+`.env.<name>` is layered on top of `.env`, so only the differences need to live there, and
+pytest picks it up with no code changes. Every `.env*` file except `.env.example` is
+gitignored — environment config belongs on your machine, not in git history.
+
+Nothing in this repository is tenant-specific: not a hostname, not an app UUID, not a
+project key. That's the point.
+
+---
+
+## Marketplace & Forge apps (ScriptRunner et al.)
+
+Forge apps render inside a sandboxed cross-origin iframe, and their URLs look like:
+
+```
+/jira/apps/<appId>/<moduleKey>/<view>
+```
+
+`<appId>` and `<moduleKey>` are **per-instance UUIDs** — they change on every tenant.
+So the suite discovers the path instead of hardcoding it:
+
+```bash
+uv run python scripts/doctor.py        # prints the app paths visible in your sidebar
+# then, in .env:
+# JIRA_APP_NAME=ScriptRunner
+# JIRA_APP_PATH=/jira/apps/<appId>/<moduleKey>
+# JIRA_APP_VIEWS=jql-search-view
+```
+
+```python
+# src/jira_testkit/apps.py does the rest
+from jira_testkit import apps
+
+frame = apps.app_frame(page)      # the Forge iframe, if present
+body = apps.frame_body(page)      # its rendered text
+apps.has_in_app_error(body)       # catches "404: Error" inside a 200 response
+```
+
+The key trick: a healthy app page and a broken one return the **same HTTP status**. The
+failure lives in the frame's text — which is why `test_plugin_deep_links_resolve`
+asserts on the frame body rather than the response code.
+
+### Run one plugin's tests on their own
+
+Plugin pages are parametrized per configured app, so each one is a first-class target —
+run every plugin, or exactly one:
+
+```bash
+uv run pytest -m app -v                        # every configured plugin
+uv run pytest -m app -k ScriptRunner -v        # just ScriptRunner, by name
+uv run pytest tests/test_25_apps.py -v         # the same set, by file
+uv run pytest tests/test_25_apps.py -k "deep_links or console" -v   # narrow it further
+```
+
+```
+tests/test_25_apps.py::test_plugin_module_renders_without_in_app_error[ScriptRunner] PASSED
+tests/test_25_apps.py::test_plugin_view_has_real_content[ScriptRunner]               PASSED
+tests/test_25_apps.py::test_plugin_is_sandboxed_in_a_frame[ScriptRunner]             PASSED
+tests/test_25_apps.py::test_no_console_errors_on_plugin_page[ScriptRunner]           PASSED
+tests/test_25_apps.py::test_plugin_deep_links_resolve[ScriptRunner]                  PASSED
+tests/test_25_apps.py::test_scriptrunner_specific_ui[ScriptRunner]                   PASSED
+```
+
+Several plugins at the same time — semicolon-separated `name=path`, in `.env` or inline:
+
+```bash
+JIRA_APPS="ScriptRunner=/jira/apps/<id>/<key>;Checklists=/jira/apps/<id>/<key>" \
+  uv run pytest -m app -v
+# ...renders_without_in_app_error[ScriptRunner] ... renders_without_in_app_error[Checklists]
+```
+
+`-m app` needs **only the saved browser session** — no API token, no other layer of the
+suite. It is a self-contained answer to "does this plugin still work on this tenant?",
+which is the question you actually ask on release morning.
+
+---
+
+## The Doctor 🩺
+
+When an "element not found" failure lands in your lap, don't start editing tests. Run:
+
+```bash
+uv run python scripts/doctor.py
+```
+
+```
+page : https://your-site.atlassian.net/jira/for-you
+auth : saved session
+
+✓ 14 targets resolved, ✗ 36 missing
+
+  ✓ nav_create    [data-testid="atlassian-navigation--create-button"]
+  ✓ issue_summary [data-testid="issue.views.issue-base.foundation.summary.heading"]
+  ...
+  MISSING (update CANDIDATES for these):
+  ✗ issue_status
+
+sidebar apps discovered: ['/jira/apps/<appId>/<moduleKey>/jql-search-view']
+data-testids on page: 231 -> artifacts/testids.txt
+```
+
+It walks the whole registry against the current DOM, reports which candidate wins per
+target, lists the misses, dumps the page's entire `data-testid` inventory, and says which
+app paths your sidebar exposes. Fix a breaking change in `selectors.py`, re-run the suite.
+Run the doctor **before** blaming the application — often the app is fine and the DOM
+merely moved.
+
+---
+
+## When something fails
+
+`artifacts/` (gitignored) receives, per failure:
+
+| File | Contents |
+|---|---|
+| `<test>.html` | full DOM snapshot at the moment of failure |
+| `<test>.png` | screenshot |
+| `<test>.json` | URL, title, viewport, artifact paths |
+
+Want more? `JIRA_TRACE=1` writes a Playwright trace (`uv run playwright show-trace ...`),
+`JIRA_VIDEO=1` records video, `JIRA_SLOW_MO=250` slows actions down so you can watch them.
+
+---
+
+## Layout
+
+```
+conftest.py                    fixtures: browser, contexts, api, work-item factory, artifacts
+src/jira_testkit/
+  config.py                    env/.env settings, JIRA_ENV layering — one source of truth
+  auth.py                      session detection + storage_state plumbing
+  api.py                       REST v3 client, ADF helpers, JQL with endpoint fallback
+  browser.py                   launch/context factory, tracing, video
+  selectors.py                 the registry: target -> ordered candidate selectors
+  apps.py                      Forge iframe handling + app path discovery
+  diagnostics.py               console/network recorders, settle(), failure snapshots
+  pages/__init__.py            page objects (nav, issue, create dialog, search, boards)
+tests/test_NN_*.py             numbered by concern, not by branch
+scripts/login.py               one manual login -> .auth/state.json
+scripts/doctor.py              which selector actually matches today's DOM
+```
+
+## Porting to another Atlassian site
+
+```bash
+JIRA_BASE_URL=https://other-site.atlassian.net uv run pytest -m anon -v   # sanity first
+uv run python scripts/login.py --url https://other-site.atlassian.net
+uv run python scripts/doctor.py --url https://other-site.atlassian.net/jira/for-you
+JIRA_BASE_URL=https://other-site.atlassian.net uv run pytest -m "auth and read" -v
+```
+
+Expect **permission and configuration** differences, not code differences: project
+discovery, issue-type names and workflow transitions vary per tenant. Tests skip — with a
+stated reason — when a workflow offers no alternate transition, instead of failing and
+teaching you to ignore red.
+
+---
+
+## Field notes from the real world
+
+Quirks this suite encodes as *expectations* rather than bugs, because they're true of
+live tenants:
+
+- **A 401 can be labelled `application/json` while containing a bare unquoted sentence.**
+  Parse it as text, assert the substring, assert it isn't HTML.
+- **`Accept:` decides the shape.** The same endpoint returns JSON to a JSON client and the
+  HTML login page to a browser-context request. Send `Accept: application/json` when you
+  mean to test the API.
+- **`networkidle` never settles** on a long-polling app. `settle(page)` does a bounded
+  networkidle, waits for skeletons and `aria-busy` to detach, then a short quiet pause.
+- **Vendor noise in console errors** (React DevTools, ResizeObserver loop, analytics hosts)
+  is filtered, or the console gate fails on day one and gets deleted.
+- **Boards 404 for business projects.** A 404 on `/boards` means "no board" — skip, don't fail.
+- **`/jira/no-such-route` doesn't 404.** Jira renders an in-app "page not found" shell, so
+  assert on body text, not status codes.
+- **Comment testids carry an instance counter** (`...ak-comment.<id>-body`), so match prefix
+  and suffix rather than the full string.
+- **Cookie names differ by tenant generation** (`cloud.session.token` vs
+  `tenant.session.token`) — check the set, never one name.
+- **Clicking "Log out" revokes the session on the server, not just in the browser.**
+  The saved cookie jar still *looks* valid on disk, so a suite that logs out mid-run
+  poisons every test after it. Here the logout check asserts the affordance and stays
+  signed in; the real logout is opt-in behind `JIRA_ALLOW_LOGOUT=1`.
+- **A dead session should say so once, loudly.** One authenticated REST call in a
+  session fixture turns sixty confusing "selector not found" failures into sixty skips
+  that name the fix: `run scripts/login.py`.
+
+---
+
+## Contributing
+
+Bug reports welcome — especially the "this selector rotted" kind. Run the doctor first and
+paste its output; that report is usually the entire fix.
+
+```bash
+uv run ruff check . && uv run pytest --collect-only -q   # should be clean
+```
+
+<div align="center">
+
+*Built because "it works on my tenant" is not a test strategy.* 🧪
+
+</div>

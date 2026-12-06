@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="920" height="300" role="img"
+     aria-label="Badge: Slop-Free Zone. Machine-written code welcome; machine-invented facts rejected.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f14"/>
+      <stop offset="100%" stop-color="#111a22"/>
+    </linearGradient>
+    <linearGradient id="slop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f472b6"/>
+      <stop offset="50%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="auth" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <pattern id="grid" width="23" height="23" patternUnits="userSpaceOnUse">
+      <path d="M23 0H0V23" fill="none" stroke="#1e2a36" stroke-width="1"/>
+    </pattern>
+    <clipPath id="card"><rect width="920" height="300" rx="18"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="920" height="300" fill="url(#bg)"/>
+    <rect width="920" height="300" fill="url(#grid)" opacity="0.55"/>
+
+    <!-- left panel: the generic output, rejected -->
+    <rect x="46" y="70" width="200" height="168" rx="14" fill="#0f1620" stroke="#26313d" stroke-width="2"/>
+    <text x="146" y="56" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="13"
+          fill="#7d90a3" letter-spacing="1">GENERIC OUTPUT</text>
+
+    <circle cx="98" cy="118" r="26" fill="url(#slop)" opacity="0.85"/>
+    <rect x="138" y="96" width="78" height="14" rx="7" fill="#334a5e"/>
+    <rect x="138" y="120" width="60" height="10" rx="5" fill="#2b3d4d"/>
+    <rect x="138" y="138" width="70" height="10" rx="5" fill="#2b3d4d"/>
+    <path d="M66 176 q28 -22 56 0 t56 0" fill="none" stroke="#4b6479" stroke-width="4" stroke-linecap="round"/>
+    <rect x="66" y="196" width="152" height="10" rx="5" fill="#2b3d4d"/>
+    <rect x="66" y="214" width="112" height="10" rx="5" fill="#2b3d4d"/>
+    <path d="M196 -11 L198.6 -2.6 L207 0 L198.6 2.6 L196 11 L193.4 2.6 L185 0 L193.4 -2.6 Z"
+          transform="translate(0,190)" fill="#fcd34d"/>
+
+    <g stroke="#ef4444" stroke-width="9" stroke-linecap="round">
+      <line x1="58" y1="220" x2="234" y2="88"/>
+      <line x1="58" y1="88" x2="234" y2="220"/>
+    </g>
+    <text x="146" y="262" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="15"
+          font-weight="700" fill="#ef4444" letter-spacing="2">REJECTED</text>
+
+    <!-- arrow -->
+    <g stroke="#3b5567" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="272" y1="154" x2="316" y2="154"/>
+      <path d="M306 144 L318 154 L306 164"/>
+    </g>
+
+    <!-- right: what replaced it -->
+    <text x="344" y="58" font-family="ui-monospace,Menlo,monospace" font-size="13" fill="#4ade80"
+          letter-spacing="2.5">CERTIFIED</text>
+    <text x="344" y="100" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="44"
+          font-weight="800" fill="#f4f7fa">Slop-Free Zone</text>
+    <text x="344" y="128" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16"
+          fill="#93a6b8">Machine-written code welcome. Machine-invented facts rejected.</text>
+
+    <g stroke="url(#auth)" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="360" cy="166" r="13"/><path d="M353.5 166.5 L358 171 L367 161"/>
+      <circle cx="360" cy="202" r="13"/><path d="M353.5 202.5 L358 207 L367 197"/>
+      <circle cx="360" cy="238" r="13"/><path d="M353.5 238.5 L358 243 L367 233"/>
+    </g>
+    <g font-family="ui-monospace,Menlo,monospace" font-size="15" fill="#cfe0ee">
+      <text x="388" y="172">every selector matched against a live DOM</text>
+      <text x="388" y="208">every assertion checked over the API</text>
+      <text x="388" y="244">every failure leaves evidence behind</text>
+    </g>
+
+    <!-- stamp -->
+    <g transform="translate(760,42) rotate(-12)">
+      <rect width="126" height="50" rx="8" fill="#0f1620" fill-opacity="0.85" stroke="#4ade80" stroke-width="3"/>
+      <text x="63" y="22" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="13"
+            font-weight="700" fill="#4ade80">TESTS</text>
+      <text x="63" y="40" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="13"
+            font-weight="700" fill="#4ade80">NOT VIBES</text>
+    </g>
+
+    <text x="46" y="286" font-family="ui-monospace,Menlo,monospace" font-size="12" fill="#61748a">
+      * the badge is decorative. the tests behind it are not: they pass or they fail, and they say which.
+    </text>
+  </g>
+
+  <rect x="1.5" y="1.5" width="917" height="297" rx="17" fill="none" stroke="#243444" stroke-width="3"/>
+</svg>

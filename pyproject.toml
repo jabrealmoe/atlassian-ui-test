@@ -1,0 +1,51 @@
+[project]
+name = "jira-cloud-test"
+version = "0.1.0"
+description = "Comprehensive Playwright test suite for Atlassian Jira Cloud"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.56",
+    "pytest>=8.3",
+    "pytest-xdist>=3.6",
+    "pytest-timeout>=2.3",
+    "python-dotenv>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "playwright>=1.65.3",
+    "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
+    "python-dotenv>=1.2.4",
+    "ruff>=0.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers --no-header -p no:cacheprovider"
+timeout = 180
+markers = [
+    "anon: runs without any authenticated session (login page, redirects, error pages)",
+    "auth: requires a logged-in browser session (storage_state)",
+    "api: talks to the Jira Cloud REST API directly",
+    "read: read-only browser test",
+    "write: mutates Jira state; skipped unless JIRA_ALLOW_WRITE=1",
+    "app: marketplace/Forge app pages (needs JIRA_APP_PATH or sidebar discovery)",
+    "destructive: revokes server-side session state; needs JIRA_ALLOW_LOGOUT=1",
+    "slow: takes more than a few seconds",
+    "smoke: minimal must-pass set",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.uv]
+package = false
