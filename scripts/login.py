@@ -31,7 +31,12 @@ def main() -> int:
         return 2
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=False)
+        channel = _settings.browser_channel
+        browser = (
+            pw.chromium.launch(channel=channel, headless=False)
+            if channel
+            else pw.chromium.launch(headless=False)
+        )
         ctx = browser.new_context(
             viewport={"width": 1440, "height": 900},
             locale=_settings.locale,

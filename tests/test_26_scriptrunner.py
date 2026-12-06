@@ -104,7 +104,7 @@ def test_invalid_jql_is_flagged(sr: EnhancedSearch):
     sr.page.wait_for_timeout(1200)
     assert not sr.has_valid_indicator(), "an invalid query was marked as a valid query"
 
-    sr.search_button().click()
+    sr.press_search()
     sr.page.wait_for_timeout(2500)
     surfaces = " ".join([sr.error_text(), sr.body()[:600]]).lower()
     assert re.search(r"(invalid|error|unexpected|expected)", surfaces), (
@@ -182,16 +182,19 @@ def test_result_row_opens_the_issue(sr: EnhancedSearch, jql_project: str):
     if not result.keys:
         pytest.skip(f"no results to open for {jql_project}")
     key = result.keys[0]
-    link = sr.frame_locator().locator(f'[data-testid^="dynamic-table--row"] a[href*="{key}"]')
-    assert link.count() > 0, f"result row for {key} has no issue link to open"
-    link.first.click()
+    sr.open_result_row(key)
     sr.page.wait_for_url(re.compile(rf".*{key}.*"), timeout=30000)
     assert key in sr.page.url, f"clicking {key} did not open the issue (url={sr.page.url})"
 
 
-def test_progress_reaches_completion_on_a_normal_query(sr: EnhancedSearch, jql_project: str):
-    """The plugin's own resolved-progress indicator must reach 100%."""
+def test_normal_query_settles_into_a_result_count(sr: EnhancedSearch, jql_project: str):
+    """A completed query must land on a result count, not on a spinner.
+
+    The plugin only renders a percentage for some result sizes, so the count is
+    the dependable signal that the query finished.
+    """
     sr.open()
     result = sr.run(f'project = "{jql_project}"')
     assert not result.error, f"query failed: {result.error!r}"
-    assert sr.progress() == 100, f"query left the plugin at {sr.progress()}% progress"
+    assert result.count is not None or result.keys, "query left no result count and no rows"
+    assert sr.progress() in (None, 100), f"query left the plugin mid-flight at {sr.progress()}%"

@@ -4,20 +4,17 @@ version = "0.1.0"
 description = "Comprehensive Playwright test suite for Atlassian Jira Cloud"
 requires-python = ">=3.11"
 dependencies = [
-    "playwright>=1.56",
+    "playwright>=1.56,<2",
     "pytest>=8.3",
     "pytest-xdist>=3.6",
     "pytest-timeout>=2.3",
     "python-dotenv>=1.0",
 ]
 
+# Dev tooling only. Keep this list tiny: every pin here becomes a hard requirement
+# for `uv sync`, which breaks on mirrors that lag behind PyPI.
 [dependency-groups]
 dev = [
-    "playwright>=1.65.3",
-    "pytest>=9.2.0",
-    "pytest-timeout>=2.4.0",
-    "pytest-xdist>=3.8.0",
-    "python-dotenv>=1.2.4",
     "ruff>=0.7",
 ]
 

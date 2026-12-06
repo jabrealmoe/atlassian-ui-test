@@ -4,8 +4,12 @@
 ENV ?=
 ENV_PREFIX = $(if $(ENV),JIRA_ENV=$(ENV),)
 
+# No Playwright browser download: the suite drives your installed Google Chrome.
 install:
 	uv sync
+
+# Optional escape hatch for machines without Chrome (CI images, bare containers).
+install-browser:
 	uv run playwright install chromium
 
 anon:

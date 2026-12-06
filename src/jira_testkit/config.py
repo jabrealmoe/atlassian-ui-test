@@ -45,6 +45,13 @@ class Settings:
     # Destructive tests revoke server-side state (a real logout kills the stored
     # session for the whole run), so they are opt-in.
     allow_logout: bool = field(default_factory=lambda: _bool("JIRA_ALLOW_LOGOUT", False))
+    # Browser channel: "chrome" drives the installed Google Chrome (what users run),
+    # "chromium" the bundled build, or msedge/chrome-beta. If the channel is missing
+    # and fallback is allowed, the suite uses bundled Chromium and warns.
+    browser_channel: str = field(default_factory=lambda: os.getenv("JIRA_BROWSER_CHANNEL", "chrome").strip())
+    # Off by default: the suite drives your installed Chrome and never silently pulls
+    # Playwright's bundled build. Opt in only if the channel genuinely isn't available.
+    browser_fallback: bool = field(default_factory=lambda: _bool("JIRA_BROWSER_FALLBACK", False))
     headless: bool = field(default_factory=lambda: _bool("JIRA_HEADLESS", True))
     slow_mo: int = field(default_factory=lambda: int(os.getenv("JIRA_SLOW_MO", "0")))
     timeout_ms: int = field(default_factory=lambda: int(os.getenv("JIRA_TIMEOUT_MS", "30000")))
@@ -64,6 +71,11 @@ class Settings:
             v.strip() for v in os.getenv("JIRA_APP_VIEWS", "jql-search-view").split(",") if v.strip()
         )
     )
+    # ScriptRunner versionMatch scenario: a release version, the project to scope it
+    # to, and which version field to match. Per-tenant values - override in .env.
+    vm_field: str = os.getenv("JIRA_VM_FIELD", "Fix versions").strip()
+    vm_project: str = os.getenv("JIRA_VM_PROJECT", "GS").strip()
+    vm_version: str = os.getenv("JIRA_VM_VERSION", "Q1 2027").strip()
     locale: str = os.getenv("JIRA_LOCALE", "en-US")
     tz: str = os.getenv("JIRA_TIMEZONE", "America/New_York")
     viewport_w: int = field(default_factory=lambda: int(os.getenv("JIRA_VIEWPORT_W", "1440")))

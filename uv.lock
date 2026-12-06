@@ -120,17 +120,12 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "playwright" },
-    { name = "pytest" },
-    { name = "pytest-timeout" },
-    { name = "pytest-xdist" },
-    { name = "python-dotenv" },
     { name = "ruff" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "playwright", specifier = ">=1.56" },
+    { name = "playwright", specifier = ">=1.56,<2" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-timeout", specifier = ">=2.3" },
     { name = "pytest-xdist", specifier = ">=3.6" },
@@ -138,14 +133,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "playwright", specifier = ">=1.65.3" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-timeout", specifier = ">=2.4.0" },
-    { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
-    { name = "ruff", specifier = ">=0.7" },
-]
+dev = [{ name = "ruff", specifier = ">=0.7" }]
 
 [[package]]
 name = "packaging"

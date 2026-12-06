@@ -8,23 +8,57 @@ from playwright.sync_api import Browser, BrowserContext, Playwright
 
 from .config import AUTH_DIR, STATE_PATH, Settings
 
-CHROME_CHANNEL = "chrome"  # use the installed Chrome build; falls back to bundled Chromium
-
-UA_SUFFIX = ""
-
 
 def launch(playwright: Playwright, settings: Settings) -> Browser:
-    """Headless on CI, headed when debugging (JIRA_HEADLESS=0)."""
+    """Launch the configured browser channel, headless on CI (JIRA_HEADLESS=0 for headed).
+
+    Default is the installed Google Chrome, because that is what users run. Bundled
+    Chromium is a *fallback*, not the default - and the fallback announces itself,
+    since a silent switch to a different engine is exactly the kind of difference that
+    turns a green suite into a lying one.
+    """
     args = [
         "--disable-blink-features=AutomationControlled",
         "--disable-dev-shm-usage",
     ]
+    channel = settings.browser_channel
+    if channel:
+        try:
+            return playwright.chromium.launch(
+                channel=channel, headless=settings.headless, slow_mo=settings.slow_mo, args=args
+            )
+        except Exception as exc:  # noqa: BLE001 - channel not installed on this machine
+            if not settings.browser_fallback:
+                raise RuntimeError(
+                    f"browser channel {channel!r} is not available on this machine.\n"
+                    "  Recommended: install Google Chrome (the suite needs no Playwright "
+                    "browser download).\n"
+                    "  Alternative: JIRA_BROWSER_CHANNEL=chromium plus a one-off "
+                    "`uv run playwright install chromium`, then JIRA_BROWSER_FALLBACK=1."
+                ) from exc
+            print(
+                f"\n[browser] channel={channel!r} unavailable ({type(exc).__name__}) - "
+                "falling back to bundled Chromium. Install Chrome, or run "
+                "`uv run playwright install chromium` and set JIRA_BROWSER_CHANNEL=chromium.",
+                flush=True,
+            )
+    return playwright.chromium.launch(headless=settings.headless, slow_mo=settings.slow_mo, args=args)
+
+
+def describe(browser: Browser) -> tuple[str, str]:
+    """(product, version) reported by the browser itself, via CDP.
+
+    `browser.browser_type.executable_path` is NOT evidence: with a channel set it
+    still reports the bundled path. `Browser.getVersion` answers `Chrome/158...`
+    versus `HeadlessChrome/159...` - i.e. installed Chrome versus bundled Chromium.
+    """
+    ctx = browser.new_context()
     try:
-        return playwright.chromium.launch(
-            channel=CHROME_CHANNEL, headless=settings.headless, slow_mo=settings.slow_mo, args=args
-        )
-    except Exception:  # noqa: BLE001 - channel not installed
-        return playwright.chromium.launch(headless=settings.headless, slow_mo=settings.slow_mo, args=args)
+        page = ctx.new_page()
+        cdp = ctx.new_cdp_session(page)
+        return cdp.send("Browser.getVersion")["product"], browser.version
+    finally:
+        ctx.close()
 
 
 def context(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page
 
+from jira_testkit import browser as bm
 from jira_testkit import selectors as S
 from jira_testkit.auth import is_login_url
 from jira_testkit.diagnostics import settle
@@ -35,6 +36,24 @@ def test_login_page_is_a_real_form(anon_page: Page, site: str):
     assert anon_page.locator(S.css("login_email")[0]).first.is_visible() or anon_page.locator(
         S.css("login_email")[1]
     ).first.is_visible(), "no email/username input on the login page"
+
+
+@pytest.mark.anon
+def test_browser_is_the_configured_channel(browser, settings):
+    """Report the running engine, and refuse a silent switch to bundled Chromium.
+
+    `browser_type.executable_path` still points at the bundled build when a channel is
+    in use, so the browser is asked directly (CDP Browser.getVersion): installed Chrome
+    answers `Chrome/158.0.8127.108`, bundled Chromium `HeadlessChrome/159.0.8154.6`.
+    """
+    product, version = bm.describe(browser)
+    print(f"\nbrowser under test: {product} (channel={settings.browser_channel or 'bundled'})")
+    if settings.browser_channel == "chrome":
+        assert product.startswith("Chrome/"), (
+            f"JIRA_BROWSER_CHANNEL=chrome but the browser reports {product!r} - "
+            "bundled Chromium was used instead (install Chrome or expect engine differences)"
+        )
+    assert version, "browser reported no version"
 
 
 @pytest.mark.auth

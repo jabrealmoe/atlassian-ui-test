@@ -21,11 +21,23 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from playwright.sync_api import Frame, FrameLocator, Page
+from playwright.sync_api import Frame, FrameLocator, Locator, Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from . import apps
 from .config import Settings
 from .diagnostics import settle
+
+# The insert-function (+) dialog: pick a function on the left, fill its form on the
+# right, then add it to the query.
+INSERT_DIALOG = ".function-form-container"
+FUNCTION_ITEM = '[data-testid="{name}"]'
+OPTION = "[role='option']"
+VERSION_FIELD_SELECT = '[aria-label="Version Field"]'
+PROJECT_PICKER = "#projects [role='combobox'], #projects input"
+FUNCTION_REGEX_FIELD = 'input[id^="Regular Expression"]'
+ADD_TO_QUERY = 'button:has-text("Add to Query")'
+CANCEL_DIALOG = 'button:has-text("Cancel")'
 
 FIELD = "#jql-search-bar"
 INSERT_FUNCTION = '[aria-label="insert function"]'
@@ -67,6 +79,27 @@ class EnhancedSearch:
         self.s = settings
         self.target = target or apps.configured_targets(settings)[0]
         self._url = (self.target.urls() or [self.target.path])[0]
+
+    # ------------------------------------------------------------------ clicks
+    def _click(self, locator: Locator, what: str, *, timeout: int = 6000) -> None:
+        """Click something that Jira/Forge likes to cover with a popover.
+
+        Typing JQL raises a suggestions/validation popover that swallows the click on
+        the Search button. Dismissing it with Escape would also close the
+        insert-function dialog, so only do that when no dialog is open; then retry,
+        and finally fall back to a forced click. Failures name the element.
+        """
+        try:
+            locator.click(timeout=timeout)
+            return
+        except PlaywrightTimeout:
+            if not self.function_form_open():
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_timeout(500)
+        try:
+            locator.click(timeout=timeout, force=True)
+        except PlaywrightTimeout as exc:
+            raise AssertionError(f"could not click {what} - it stayed covered or detached: {exc}") from exc
 
     # ------------------------------------------------------------- lifecycle
     def open(self, timeout: float = 30000) -> EnhancedSearch:
@@ -110,9 +143,26 @@ class EnhancedSearch:
     def has_valid_indicator(self) -> bool:
         return self.frame_locator().locator(VALID_QUERY).count() > 0
 
+    def validity(self) -> str:
+        """'valid', 'invalid' or 'unknown', read from the field's own indicator.
+
+        The indicator is an sr-only icon (aria-label, empty innerText), so body text
+        scraping cannot see it - read the label.
+        """
+        frame = self.frame_locator()
+        if frame.locator('[aria-label="Invalid Query"]').count():
+            return "invalid"
+        if frame.locator(VALID_QUERY).count():
+            return "valid"
+        return "unknown"
+
+    def search_disabled(self) -> bool:
+        """Jira disables Search while the JQL does not parse."""
+        return self.search_button().is_disabled()
+
     # ---------------------------------------------------------------- search
     def type_jql(self, jql: str) -> None:
-        self.field().click()
+        self._click(self.field(), "the JQL field", timeout=5000)
         self.field().fill(jql)
         self.page.wait_for_timeout(900)
 
@@ -120,7 +170,7 @@ class EnhancedSearch:
         """Type a query, run it, wait for it to settle, and time the whole thing."""
         self.type_jql(jql)
         started = time.monotonic()
-        self.search_button().click()
+        self.press_search()
         self._wait_settled(deadline_s)
         elapsed = time.monotonic() - started
         return SearchResult(elapsed_s=elapsed, keys=self.result_keys(), count=self.result_count(),
@@ -186,3 +236,136 @@ class EnhancedSearch:
 
     def documented_limit_mentioned(self) -> bool:
         return bool(re.search(r"25 seconds", self._body(), re.I))
+
+    # ------------------------------------------------- insert-function (+) dialog
+    def open_function_form(self, function: str) -> EnhancedSearch:
+        """Click '+', choose a function (e.g. versionMatch), wait for its form."""
+        self.insert_function_button().click()
+        self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.wait_for(
+            state="visible", timeout=20000
+        )
+        self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.click()
+        self.frame_locator().locator(INSERT_DIALOG).first.wait_for(state="visible", timeout=20000)
+        self.page.wait_for_timeout(1200)
+        return self
+
+    def function_form_open(self) -> bool:
+        return self.frame_locator().locator(INSERT_DIALOG).count() > 0
+
+    def function_form_text(self) -> str:
+        try:
+            return self.frame.locator(INSERT_DIALOG).first.inner_text()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def options(self) -> list[str]:
+        """Every currently rendered option of an open picker."""
+        return [
+            t.strip()
+            for t in self.frame.evaluate(
+                f"""() => Array.from(document.querySelectorAll("{OPTION}"))
+                      .map(e => (e.innerText || '').trim()).filter(Boolean)"""
+            )
+            or []
+        ]
+
+    def press_search(self) -> None:
+        """Run the query, surviving the JQL suggestions popover over the button."""
+        self._click(self.search_button(), "the Search button")
+
+    def open_result_row(self, key: str) -> None:
+        """Open an issue from the result table by clicking its key link."""
+        link = self.frame_locator().locator(f'[data-testid^="dynamic-table--row"] a[href*="{key}"]')
+        assert link.count() > 0, f"result row for {key} has no issue link"
+        self._click(link.first, f"the result link for {key}")
+
+    def _choose_option(self, text: str) -> bool:
+        """Click the option whose label contains `text`; returns whether it clicked."""
+        option = self.frame.locator(OPTION).filter(has_text=text).first
+        if option.count():
+            self._click(option, f"the option {text!r}")
+            self.page.wait_for_timeout(900)
+            return True
+        return False
+
+    def choose_version_field(self, field: str = "Fix versions") -> str:
+        """The 'Version Field' picker of versionMatch (Affects versions / Fix versions)."""
+        box = self.frame_locator().locator(VERSION_FIELD_SELECT).first
+        box.click()
+        self.page.wait_for_timeout(1200)
+        available = self.options()
+        assert field in available, f"{field!r} not offered by the Version Field picker: {available}"
+        self._choose_option(field)
+        return field
+
+    def pick_project(self, project: str) -> str:
+        """Pick a project in the project picker, matched by name or key."""
+        box = self.frame_locator().locator(PROJECT_PICKER).first
+        box.click()
+        self.page.wait_for_timeout(800)
+        box.type(project, delay=60)
+        self.page.wait_for_timeout(1800)
+        chosen = self._choose_option(project)
+        if not chosen:
+            self.page.keyboard.press("Enter")
+        self.page.wait_for_timeout(800)
+        self._close_function_menu()
+        return project
+
+    def _close_function_menu(self) -> None:
+        """Dismiss an open picker menu.
+
+        Escape closes the whole insert-function dialog, so click a neutral spot
+        inside the form instead - that's what a person would do.
+        """
+        if self.function_form_open():
+            self.frame.locator(INSERT_DIALOG).first.click(position={"x": 30, "y": 20})
+            self.page.wait_for_timeout(700)
+
+    def set_function_regex(self, text: str) -> None:
+        field = self.frame_locator().locator(FUNCTION_REGEX_FIELD).first
+        field.click()
+        field.fill(text)
+        self.page.wait_for_timeout(1000)
+
+    def function_preview(self) -> str:
+        """The 'Query that will be inserted' preview, e.g. `in versionMatch("x", "GS")`."""
+        text = self.function_form_text()
+        m = re.search(r"(\bin\s+\w+\([^)]*\)[^\n]*)", text)
+        return m.group(1).strip() if m else ""
+
+    def add_function_to_query(self) -> str:
+        """Click 'Add to Query' and return the resulting JQL in the search bar."""
+        button = self.frame_locator().locator(ADD_TO_QUERY).first
+        assert button.count(), "no 'Add to Query' button in the insert-function dialog"
+        self._click(button, "the 'Add to Query' button")
+        self.page.wait_for_timeout(2000)
+        return self.jql_value()
+
+    def cancel_function_form(self) -> None:
+        button = self.frame_locator().locator(CANCEL_DIALOG).first
+        if button.count():
+            self._click(button, "the Cancel button")
+            self.page.wait_for_timeout(1200)
+
+    def jql_value(self) -> str:
+        return (
+            self.frame.evaluate("() => { const e = document.querySelector('#jql-search-bar'); return e ? e.value : ''; }")
+            or ""
+        ).strip()
+
+    def build_version_match(
+        self, project: str, version: str, field: str = "Fix versions", add: bool = True
+    ) -> str:
+        """The whole documented scenario, in one call, returning the JQL produced.
+
+        '+ fixVersion in versionMatch("<version>", "<project>")' with the Version Field
+        picker set and the release string as the regular expression.
+        """
+        self.open_function_form("versionMatch")
+        self.choose_version_field(field)
+        self.pick_project(project)
+        self.set_function_regex(version)
+        if not add:
+            return self.function_preview()
+        return self.add_function_to_query()

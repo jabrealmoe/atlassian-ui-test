@@ -37,19 +37,55 @@ another.
 
 ---
 
-## 60-second start
+## Requirements — exactly what you need
+
+| You need | For | How |
+|---|---|---|
+| **Python ≥ 3.11** | everything | `uv` installs and pins it; nothing to do by hand |
+| **[uv](https://docs.astral.sh/uv/)** | everything | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| **Google Chrome (stable)** | every browser layer | Default engine. **No `playwright install` step** — the suite drives Chrome directly |
+| **Jira Cloud site URL** | everything | `JIRA_BASE_URL` in `.env` |
+| **One manual login** | `auth`, `read`, `write`, `app` | `uv run python scripts/login.py` → writes `.auth/state.json` |
+| **Email + API token** | `api` only | `JIRA_EMAIL`, `JIRA_API_TOKEN` in `.env` (never committed) |
+| **Admin rights on the site** | nothing | tests skip with a reason when a view isn't permitted |
+
+**Not needed:** Playwright's bundled browser download, Node.js, Java, a CI service, or any
+Jira plugin. This was verified the blunt way — with `~/Library/Caches/ms-playwright` deleted,
+the credential-free layer still ran green on Chrome alone.
 
 ```bash
 git clone https://github.com/jabrealmoe/atlassian-ui-test.git
 cd atlassian-ui-test
 
-uv sync                              # venv + deps, from the committed uv.lock
-uv run playwright install chromium   # browser binaries (uses Chrome channel when present)
-cp .env.example .env                 # then fill in your site + credentials
+uv sync                          # venv + deps. That's the whole install.
+cp .env.example .env             # set JIRA_BASE_URL (and credentials, when you want them)
+uv run pytest -m anon -q         # 10 passed - no login, no token, no downloads
 ```
 
+If Chrome is genuinely absent, you get a pointed error rather than a silent fallback:
+
+```
+browser channel 'chrome' is not available on this machine.
+  Recommended: install Google Chrome (the suite needs no Playwright browser download).
+  Alternative: JIRA_BROWSER_CHANNEL=chromium plus a one-off `uv run playwright install chromium`,
+  then JIRA_BROWSER_FALLBACK=1.
+```
+
+`make install-browser` is that escape hatch, and it is the only path that downloads anything.
+
+### What each layer requires
+
+| Command | Requires |
+|---|---|
+| `pytest -m anon` | Chrome + site URL. Nothing else — this is the smoke net |
+| `pytest tests/test_05_unit_parsers.py` | nothing at all (pure functions, no browser, no network) |
+| `pytest -m auth` / `-m read` | the saved session from `scripts/login.py` |
+| `pytest -m app` | the saved session + a plugin path (`JIRA_APP_PATH`/`JIRA_APPS`) |
+| `pytest -m api` | `JIRA_EMAIL` + `JIRA_API_TOKEN` |
+| `pytest -m write` | `JIRA_ALLOW_WRITE=1` on top of the above (creates and deletes real work items) |
+| `pytest -m destructive` | `JIRA_ALLOW_LOGOUT=1`; revokes the saved session, so re-login afterwards |
+
 ```bash
-uv run pytest -m anon -v             # runs with NO credentials at all
 uv run python scripts/login.py       # log in once, in a real window
 uv run pytest -m "auth and read" -v  # read-only tour of the whole product
 uv run pytest -m api -v              # REST contract checks
@@ -58,6 +94,22 @@ JIRA_ALLOW_WRITE=1 uv run pytest -m write -v   # creates and cleans up real work
 
 That's the whole ladder, cheap to expensive. Nothing after step 1 is required to get value
 out of step 1.
+
+### Dependency floors, and indexes that lag
+
+The suite asks for `playwright>=1.56,<2` and `python>=3.11` — deliberately wide, because a
+locked wheel you cannot download is worse than an older one you can. If your package index
+is a mirror that trails PyPI, re-lock against it:
+
+```bash
+uv lock --refresh && uv sync      # re-resolve using your configured index
+# or, if the lock still pins something your mirror lacks:
+rm uv.lock && uv lock && uv sync
+```
+
+`uv.lock` is committed so runs are reproducible out of the box; regenerating it against a
+local index is expected, not a workaround. Keep `[dependency-groups] dev` to tooling only —
+every version pinned there becomes a hard requirement for `uv sync`.
 
 ---
 
@@ -192,6 +244,32 @@ JIRA_APPS="ScriptRunner=/jira/apps/<id>/<key>;Checklists=/jira/apps/<id>/<key>" 
 suite. It is a self-contained answer to "does this plugin still work on this tenant?",
 which is the question you actually ask on release morning.
 
+### Driving a helper end to end: `versionMatch`
+
+The insert-function (`+`) dialog is a workflow, not a button, so it is exercised as one.
+`tests/test_27_versionmatch.py` performs the real sequence — `+` → `versionMatch` →
+Version Field `Fix versions` → project picker → release string as the regex → *Add to
+Query* — and asserts what the helper writes into the JQL field:
+
+```
+fixVersion in versionMatch("Q1 2027", "GS")
+```
+
+Scenarios covered: the built JQL is exactly right, the form preview matches what actually
+gets inserted, the Version Field choice switches the prefix (`Fix versions` → `fixVersion`,
+`Affects versions` → `affectedVersion`), the pickers offer what they should, the built query
+is valid and saveable, it runs and settles into a result count, and Cancel leaves the query
+untouched. Values are configuration, not constants:
+
+```bash
+JIRA_VM_FIELD="Fix versions" JIRA_VM_PROJECT=GS JIRA_VM_VERSION="Q1 2027" \
+  uv run pytest tests/test_27_versionmatch.py -v
+```
+
+Because the pickers are react-select widgets whose element ids are regenerated on every
+render, the page object anchors on stable hooks instead: `[aria-label="Version Field"]`,
+the `#projects` container, and the field's own id prefix.
+
 ---
 
 ## The Doctor 🩺
@@ -294,6 +372,11 @@ live tenants:
   assert on body text, not status codes.
 - **Comment testids carry an instance counter** (`...ak-comment.<id>-body`), so match prefix
   and suffix rather than the full string.
+- **`browser_type.executable_path` lies when a channel is used** — it still reports the
+  bundled build while the system Chrome is what actually ran. Ask the browser instead:
+  CDP `Browser.getVersion` answers `Chrome/158.0.8127.108` for installed Chrome and
+  `HeadlessChrome/159.0.8154.6` for bundled Chromium. `test_00_smoke.py` asserts exactly
+  that, so a silent fallback cannot pass as a green run.
 - **Cookie names differ by tenant generation** (`cloud.session.token` vs
   `tenant.session.token`) — check the set, never one name.
 - **Clicking "Log out" revokes the session on the server, not just in the browser.**
