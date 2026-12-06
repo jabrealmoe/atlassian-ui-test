@@ -1,4 +1,4 @@
-.PHONY: install anon smoke read api app write all lint doctor login clean
+.PHONY: install install-browser anon headed-anon headed-all smoke read api app write all lint doctor login clean
 
 # One suite, many tenants:  JIRA_ENV=staging make read
 ENV ?=
@@ -11,6 +11,14 @@ install:
 # Optional escape hatch for machines without Chrome (CI images, bare containers).
 install-browser:
 	uv run playwright install chromium
+
+# Headed runs: watch the real Chrome window drive itself.
+# Equivalent to prefixing any pytest command with JIRA_HEADLESS=0.
+headed-anon:
+	$(ENV_PREFIX) JIRA_HEADLESS=0 JIRA_SLOW_MO=120 uv run pytest -m anon -v
+
+headed-all:
+	$(ENV_PREFIX) JIRA_HEADLESS=0 JIRA_SLOW_MO=120 uv run pytest -v
 
 anon:
 	$(ENV_PREFIX) uv run pytest -m anon -v

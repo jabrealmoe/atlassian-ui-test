@@ -78,6 +78,7 @@ browser channel 'chrome' is not available on this machine.
 | Command | Requires |
 |---|---|
 | `pytest -m anon` | Chrome + site URL. Nothing else — this is the smoke net |
+| `JIRA_HEADLESS=0 pytest ...` | same requirements; opens real Chrome windows so you can watch (add `JIRA_SLOW_MO=120` for a human pace, `make headed-anon` for the short version) |
 | `pytest tests/test_05_unit_parsers.py` | nothing at all (pure functions, no browser, no network) |
 | `pytest -m auth` / `-m read` | the saved session from `scripts/login.py` |
 | `pytest -m app` | the saved session + a plugin path (`JIRA_APP_PATH`/`JIRA_APPS`) |
@@ -383,6 +384,16 @@ live tenants:
   The saved cookie jar still *looks* valid on disk, so a suite that logs out mid-run
   poisons every test after it. Here the logout check asserts the affordance and stays
   signed in; the real logout is opt-in behind `JIRA_ALLOW_LOGOUT=1`.
+- **ScriptRunner validates with its own JQL parser.** `key is not empty` is valid in
+  native Jira search but marked **invalid** by Enhanced Search, so a query that works in
+  one place returns nothing in the other. Encoded as a test, because it explains a very
+  confusing empty result.
+- **An unvalidatable or over-ceiling query can settle silently.** Observed: ~50s later,
+  no rows, no result count and no error — the plugin should say it gave up. Recorded as a
+  non-strict `xfail` so the suite stays honest without going red on a known defect.
+- **The insert-function dialog is a portal that covers the '+' button.** Opening a second
+  helper without cancelling the first means your click lands on the overlay; and Escape
+  closes the whole dialog, not the picker menu inside it.
 - **A dead session should say so once, loudly.** One authenticated REST call in a
   session fixture turns sixty confusing "selector not found" failures into sixty skips
   that name the fix: `run scripts/login.py`.

@@ -111,9 +111,7 @@ def test_version_field_choice_switches_the_jql_prefix(sr: EnhancedSearch, scenar
 def test_version_field_picker_offers_both_version_fields(sr: EnhancedSearch):
     sr.open()
     sr.open_function_form("versionMatch")
-    sr.frame_locator().locator('[aria-label="Version Field"]').first.click()
-    sr.page.wait_for_timeout(1200)
-    options = sr.options()
+    options = sr.version_field_options()
     assert "Fix versions" in options, f"Version Field picker lost 'Fix versions': {options}"
     assert "Affects versions" in options, f"Version Field picker lost 'Affects versions': {options}"
 

@@ -21,6 +21,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Frame, FrameLocator, Locator, Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -102,10 +103,22 @@ class EnhancedSearch:
             raise AssertionError(f"could not click {what} - it stayed covered or detached: {exc}") from exc
 
     # ------------------------------------------------------------- lifecycle
-    def open(self, timeout: float = 30000) -> EnhancedSearch:
-        self.page.goto(f"{self.s.base_url}{self._url}", wait_until="domcontentloaded")
-        settle(self.page, timeout=20)
-        self.frame_locator().locator(FIELD).first.wait_for(state="visible", timeout=timeout)
+    def open(self, timeout: float = 45000) -> EnhancedSearch:
+        """Load the plugin view, retrying once: Forge apps occasionally stall on first paint."""
+        for attempt in (1, 2):
+            try:
+                self.page.goto(
+                    f"{self.s.base_url}{self._url}",
+                    wait_until="domcontentloaded",
+                    timeout=self.s.nav_timeout_ms,
+                )
+                settle(self.page, timeout=20)
+                self.frame_locator().locator(FIELD).first.wait_for(state="visible", timeout=timeout)
+                return self
+            except PlaywrightTimeout:
+                if attempt == 2:
+                    raise
+                self.page.wait_for_timeout(2500)
         return self
 
     @property
@@ -238,15 +251,33 @@ class EnhancedSearch:
         return bool(re.search(r"25 seconds", self._body(), re.I))
 
     # ------------------------------------------------- insert-function (+) dialog
-    def open_function_form(self, function: str) -> EnhancedSearch:
-        """Click '+', choose a function (e.g. versionMatch), wait for its form."""
-        self.insert_function_button().click()
-        self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.wait_for(
-            state="visible", timeout=20000
-        )
-        self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.click()
-        self.frame_locator().locator(INSERT_DIALOG).first.wait_for(state="visible", timeout=20000)
-        self.page.wait_for_timeout(1200)
+    def open_function_form(self, function: str, attempts: int = 2) -> EnhancedSearch:
+        """Click '+', choose a function (e.g. versionMatch), wait for its form.
+
+        Idempotent: an open dialog is cancelled first, because a lingering
+        `.function-form-container` portal covers the '+' button and swallows clicks.
+
+        Retried once on a closed/relaunched frame: a Forge app that remounts its
+        iframe invalidates every locator bound to the old frame, which surfaces as
+        TargetClosedError rather than as a timeout.
+        """
+        for attempt in range(1, attempts + 1):
+            try:
+                if self.function_form_open():
+                    self.cancel_function_form()
+                self._click(self.insert_function_button(), "the '+' insert-function button")
+                self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.wait_for(
+                    state="visible", timeout=20000
+                )
+                self.frame_locator().locator(FUNCTION_ITEM.format(name=function)).first.click()
+                self.frame_locator().locator(INSERT_DIALOG).first.wait_for(state="visible", timeout=20000)
+                self.page.wait_for_timeout(1200)
+                return self
+            except PlaywrightError as exc:
+                retryable = isinstance(exc, PlaywrightTimeout) or "closed" in str(exc).lower()
+                if attempt == attempts or not retryable:
+                    raise
+                self.open()  # iframe was torn down; reload the view and try again
         return self
 
     def function_form_open(self) -> bool:
@@ -273,11 +304,25 @@ class EnhancedSearch:
         """Run the query, surviving the JQL suggestions popover over the button."""
         self._click(self.search_button(), "the Search button")
 
-    def open_result_row(self, key: str) -> None:
-        """Open an issue from the result table by clicking its key link."""
+    def open_result_row(self, key: str) -> Page:
+        """Open an issue from the result table; returns the page it opened in.
+
+        The plugin may navigate in place or open a new tab, so both are accepted and
+        the caller asserts on the returned page's URL.
+        """
         link = self.frame_locator().locator(f'[data-testid^="dynamic-table--row"] a[href*="{key}"]')
         assert link.count() > 0, f"result row for {key} has no issue link"
-        self._click(link.first, f"the result link for {key}")
+        try:
+            with self.page.context.expect_page(timeout=8000) as opened:
+                self._click(link.first, f"the result link for {key}")
+            target = opened.value
+        except PlaywrightTimeout:
+            target = self.page  # same-tab navigation
+        try:
+            target.wait_for_url(f"**{key}**", timeout=25000)
+        except PlaywrightTimeout:
+            pass  # caller reports the URL it actually landed on
+        return target
 
     def _choose_option(self, text: str) -> bool:
         """Click the option whose label contains `text`; returns whether it clicked."""
@@ -288,12 +333,16 @@ class EnhancedSearch:
             return True
         return False
 
-    def choose_version_field(self, field: str = "Fix versions") -> str:
-        """The 'Version Field' picker of versionMatch (Affects versions / Fix versions)."""
+    def version_field_options(self) -> list[str]:
+        """Open the 'Version Field' picker and return what it offers."""
         box = self.frame_locator().locator(VERSION_FIELD_SELECT).first
-        box.click()
+        self._click(box, "the Version Field picker")
         self.page.wait_for_timeout(1200)
-        available = self.options()
+        return self.options()
+
+    def choose_version_field(self, field: str = "Fix versions") -> str:
+        """Pick a value in the versionMatch 'Version Field' picker."""
+        available = self.version_field_options()
         assert field in available, f"{field!r} not offered by the Version Field picker: {available}"
         self._choose_option(field)
         return field
@@ -301,7 +350,7 @@ class EnhancedSearch:
     def pick_project(self, project: str) -> str:
         """Pick a project in the project picker, matched by name or key."""
         box = self.frame_locator().locator(PROJECT_PICKER).first
-        box.click()
+        self._click(box, "the project picker")
         self.page.wait_for_timeout(800)
         box.type(project, delay=60)
         self.page.wait_for_timeout(1800)
