@@ -13,8 +13,6 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 AUTH_DIR = ROOT / ".auth"
-STATE_PATH = AUTH_DIR / "state.json"
-ARTIFACTS = ROOT / "artifacts"
 
 load_dotenv(ROOT / ".env", override=False)
 
@@ -26,6 +24,12 @@ if _ENV_NAME:
     if not _env_file.exists():
         raise SystemExit(f"JIRA_ENV={_ENV_NAME} but {_env_file} does not exist")
     load_dotenv(_env_file, override=True)
+
+# Sessions and artifacts are namespaced per environment. One file cannot hold two
+# tenants' cookies, and a screenshot from site A must not be mistaken for site B.
+_SUFFIX = f".{_ENV_NAME}" if _ENV_NAME else ""
+STATE_PATH = AUTH_DIR / f"state{_SUFFIX}.json"
+ARTIFACTS = ROOT / "artifacts" / (_ENV_NAME or "default")
 
 
 def _bool(name: str, default: bool = False) -> bool:

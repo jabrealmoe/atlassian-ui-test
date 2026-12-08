@@ -74,6 +74,79 @@ browser channel 'chrome' is not available on this machine.
 
 `make install-browser` is that escape hatch, and it is the only path that downloads anything.
 
+## Run just what you need
+
+Selections compose: a marker, a file, a `-k` fragment and `--lf` can all narrow the same run.
+
+| Goal | Command |
+|---|---|
+| see what a selection would run, without launching a browser | `uv run pytest -m app --collect-only -q` |
+| one file | `uv run pytest tests/test_20_navigation.py -v` |
+| one test | `uv run pytest tests/test_20_navigation.py::test_global_nav_has_core_entries -v` |
+| by name fragment | `uv run pytest -k "quick_search or create_button" -v` |
+| by layer | `uv run pytest -m anon -q`, `-m "auth and read"`, `-m app`, `-m api` |
+| one plugin only | `uv run pytest -m app -k ScriptRunner -v` |
+| stop at the first failure | `uv run pytest -m "auth and read" -x` |
+| re-run only what failed last time | `uv run pytest --lf -v` |
+| rehearse one mutating test | `JIRA_ALLOW_WRITE=1 uv run pytest tests/test_40_issues_write.py::test_comment_through_issue_view -v` |
+| parallel reads (keep writes serial) | `uv run pytest -m "auth and read" -n 4` |
+
+## One suite, several sites
+
+Nothing in the code names a tenant: `JIRA_BASE_URL` decides. Keep one overlay file per
+site and select it with `JIRA_ENV` — `make read ENV=dev` is the short form.
+
+```bash
+cp .env.example .env.dev          # JIRA_BASE_URL=https://dev-wf.atlassian.net (+ token for -m api)
+JIRA_ENV=dev uv run python scripts/login.py       # writes .auth/state.dev.json
+JIRA_ENV=dev uv run pytest -m "auth and read" -v
+```
+
+Sessions and artifacts are **namespaced per environment**, so switching sites never
+clobbers another tenant's cookie jar, and a screenshot from one site is never mistaken
+for another's:
+
+```
+default  https://my-site.atlassian.net    session=state.json       artifacts=artifacts/default
+dev      https://dev-wf.atlassian.net     session=state.dev.json   artifacts=artifacts/dev
+```
+
+Prod should stay read-only in practice; run `-m anon or read` there and keep `-m write` for
+dev, where a broken test costs nothing:
+
+```bash
+JIRA_ENV=dev   JIRA_ALLOW_WRITE=1 uv run pytest -m write -v
+JIRA_ENV=prod  uv run pytest -m "anon or read" -v
+```
+
+### Is my session still alive?
+
+One request, ~5 seconds, no pytest — and it works through a TLS-inspecting proxy because it
+asks from inside the browser:
+
+```bash
+uv run python scripts/session_check.py                # default site
+JIRA_ENV=dev uv run python scripts/session_check.py   # dev tenant
+# site    : https://dev-wf.atlassian.net
+# session : .../.auth/state.dev.json
+# status  : 200 OK
+# identity: Jabreal Johnson <you@example.com>
+# VALID - the suite's auth/read/app layers can run.
+```
+
+Exit codes: `0` valid, `1` dead or missing (re-run `login.py`), `2` misconfigured. A cookie
+file can look perfectly healthy on disk while the server has already revoked the token — a
+real logout does exactly that — so only a request settles it.
+
+The pytest equivalent, if you would rather stay inside the runner:
+
+```bash
+uv run pytest tests/test_00_smoke.py::test_authenticated_shell_renders -q
+```
+
+One test, and its two failure modes are distinguishable: a dead session skips with the
+`login.py` remedy, while a live session that renders no navigation fails.
+
 ### What each layer requires
 
 | Command | Requires |

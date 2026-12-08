@@ -21,7 +21,8 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-ra --strict-markers --no-header -p no:cacheprovider"
+# Keep pytest's cache on: it is what makes `--lf` (last failed) work.
+addopts = "-ra --strict-markers --no-header"
 timeout = 180
 markers = [
     "anon: runs without any authenticated session (login page, redirects, error pages)",

@@ -328,6 +328,30 @@ def issue(factory: IssueFactory) -> tuple[str, str]:
     return factory("browser")
 
 
+# A headed run opens real windows; if they are closed (or the machine sleeps), every
+# following test dies with TargetClosedError and buries the cause. Three in a row is
+# treated as interference, not as three independent product failures.
+_TARGET_CLOSED_STREAK = {"count": 0, "max": 3}
+
+
+def pytest_runtest_logreport(report):
+    if report.when != "call":
+        return
+    text = str(report.longrepr or "")
+    if "TargetClosedError" in text or "ERR_ABORTED" in text:
+        _TARGET_CLOSED_STREAK["count"] += 1
+        if _TARGET_CLOSED_STREAK["count"] >= _TARGET_CLOSED_STREAK["max"]:
+            pytest.exit(
+                "the browser is being closed from outside the run "
+                f"({_TARGET_CLOSED_STREAK['count']} consecutive TargetClosedError failures). "
+                "Headed runs open real Chrome windows: leave them alone, keep the machine "
+                "awake, and re-run. Use JIRA_HEADLESS=1 for a run nobody can disturb.",
+                returncode=1,
+            )
+    else:
+        _TARGET_CLOSED_STREAK["count"] = 0
+
+
 # --------------------------------------------------------- failure artifacts
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item, call):
