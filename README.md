@@ -48,6 +48,7 @@ another.
 | **One manual login** | `auth`, `read`, `write`, `app` | `uv run python scripts/login.py` → writes `.auth/state.json` |
 | **Email + API token** | `api` only | `JIRA_EMAIL`, `JIRA_API_TOKEN` in `.env` (never committed) |
 | **Admin rights on the site** | nothing | tests skip with a reason when a view isn't permitted |
+| **A corporate proxy CA, if your network intercepts TLS** | `-m api` only | see [Behind a corporate network](#behind-a-corporate-network-tls-interception) |
 
 **Not needed:** Playwright's bundled browser download, Node.js, Java, a CI service, or any
 Jira plugin. This was verified the blunt way — with `~/Library/Caches/ms-playwright` deleted,
@@ -111,6 +112,47 @@ rm uv.lock && uv lock && uv sync
 `uv.lock` is committed so runs are reproducible out of the box; regenerating it against a
 local index is expected, not a workaround. Keep `[dependency-groups] dev` to tooling only —
 every version pinned there becomes a hard requirement for `uv sync`.
+
+### Behind a corporate network (TLS interception)
+
+On a network that inspects TLS (Zscaler, Netskope, a corporate MITM proxy) the site is
+re-signed with a company root CA. Chrome trusts it through the OS keychain, but Playwright's
+**Node driver uses Node's own CA list**, so Node-side calls fail while the browser is fine:
+
+```
+context.get: unable to get local issuer certificate
+```
+
+Diagnose it first — the script says who issued the certificate you are actually getting:
+
+```bash
+uv run python scripts/tls_check.py --url https://your-site.atlassian.net
+# verify  : FAILED - unable to get local issuer certificate
+# issuer  : organizationName=Zscaler Inc., commonName=Zscaler Intermediate Root CA
+# VERDICT : this looks like TLS interception
+```
+
+Then pick a fix, best first:
+
+```bash
+# 1. Trust the proxy CA - verification stays ON (recommended)
+security find-certificate -a -p /Library/Keychains/System.keychain > ~/corp-ca.pem
+NODE_EXTRA_CA_CERTS=~/corp-ca.pem uv run pytest -m anon -v
+
+# 2. Skip verification for the Node-side client (blunt; fine for a test tenant)
+JIRA_IGNORE_HTTPS_ERRORS=1 uv run pytest -m anon -v
+```
+
+What this affects, and what already copes:
+
+| Path | On an intercepting network |
+|---|---|
+| Page navigation, selectors, screenshots | works - Chrome uses the keychain |
+| `scripts/login.py` identity check | works - it fetches from inside the page |
+| Session health check | falls back to an in-page fetch before declaring a session dead |
+| Browser-side REST assertions | use in-page `fetch`, so they work |
+| `pytest -m api` (REST contract layer) | needs fix 1 or 2; it goes through the Node client |
+| The anonymous 401 probe | skips with the proxy-CA reason rather than failing |
 
 ---
 
@@ -317,6 +359,12 @@ merely moved.
 
 Want more? `JIRA_TRACE=1` writes a Playwright trace (`uv run playwright show-trace ...`),
 `JIRA_VIDEO=1` records video, `JIRA_SLOW_MO=250` slows actions down so you can watch them.
+
+**Traces and error call logs contain session material.** `artifacts/` and `.auth/` are
+gitignored and never committed, but a trace, a video or a pasted Playwright call log can
+carry the full `Cookie` header (`cloud.session.token`, `tenant.session.token`, XSRF tokens).
+Scrub before attaching one to a ticket, and if a session token does leak, log out of Jira -
+that revokes it server-side, which is exactly what `test_logout_really_logs_out` relies on.
 
 ---
 

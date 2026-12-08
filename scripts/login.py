@@ -39,6 +39,7 @@ def main() -> int:
         )
         ctx = browser.new_context(
             viewport={"width": 1440, "height": 900},
+            ignore_https_errors=_settings.ignore_https_errors,
             locale=_settings.locale,
             timezone_id=_settings.tz,
         )
@@ -71,8 +72,25 @@ def main() -> int:
         # Confirm the session actually authorises Jira, then persist it.
         page.goto(f"{args.url}/jira/your-work", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(4000)
-        who = page.request.get(f"{args.url}/rest/api/3/myself")
-        identity = who.json() if who.ok else None
+
+        # Ask from inside the page. page.request.get() is sent by Playwright's Node
+        # driver, which uses Node's bundled CA list - so behind a TLS-inspecting proxy
+        # it fails with "unable to get local issuer certificate" even though Chrome
+        # (macOS keychain) reaches the site fine. An in-page fetch uses Chrome's trust
+        # store and the session's own cookies.
+        who = page.evaluate(
+            """async () => {
+                 try {
+                   const r = await fetch('/rest/api/3/myself', {headers: {Accept: 'application/json'}});
+                   return {ok: r.ok, status: r.status, body: r.ok ? await r.json() : null};
+                 } catch (e) {
+                   return {ok: false, status: 0, body: null, error: String(e)};
+                 }
+               }"""
+        )
+        identity = who.get("body") if who.get("ok") else None
+        if identity is None:
+            print(f"  (identity check returned HTTP {who.get('status')} - session still saved)")
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         ctx.storage_state(path=str(STATE_PATH))
         print(f"✓ session saved to {STATE_PATH}")

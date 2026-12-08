@@ -218,5 +218,6 @@ def api_client(
         base_url=settings.base_url,
         extra_http_headers={"Accept": "application/json"},
         timeout=settings.timeout_ms,
+        ignore_https_errors=settings.ignore_https_errors,
     )
     return JiraApi(ctx, settings, token=token), ctx

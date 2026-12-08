@@ -74,7 +74,7 @@ def context(
         "locale": settings.locale,
         "timezone_id": settings.tz,
         "viewport": viewport or {"width": settings.viewport_w, "height": settings.viewport_h},
-        "ignore_https_errors": False,
+        "ignore_https_errors": settings.ignore_https_errors,
         "java_script_enabled": True,
         "extra_http_headers": {"Accept-Language": f"{settings.locale},en;q=0.9"},
     }

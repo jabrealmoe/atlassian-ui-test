@@ -48,6 +48,10 @@ class Settings:
     # Browser channel: "chrome" drives the installed Google Chrome (what users run),
     # "chromium" the bundled build, or msedge/chrome-beta. If the channel is missing
     # and fallback is allowed, the suite uses bundled Chromium and warns.
+    # Corporate TLS interception (Zscaler, Netskope, ...) re-signs HTTPS with a proxy
+    # CA. Prefer trusting that CA via NODE_EXTRA_CA_CERTS; this switch is the blunt
+    # alternative that skips verification for the whole run.
+    ignore_https_errors: bool = field(default_factory=lambda: _bool("JIRA_IGNORE_HTTPS_ERRORS", False))
     browser_channel: str = field(default_factory=lambda: os.getenv("JIRA_BROWSER_CHANNEL", "chrome").strip())
     # Off by default: the suite drives your installed Chrome and never silently pulls
     # Playwright's bundled build. Opt in only if the channel genuinely isn't available.

@@ -71,6 +71,19 @@ def test_invalid_issue_key_format_is_rejected(ui):
 
 
 def test_missing_attachment_does_not_500(ui):
-    """Attachment ids are guessable; a bad id must 404, not 500."""
-    resp = ui.page.request.get(f"{ui.settings.base_url}/rest/api/3/attachment/999999999")
-    assert resp.status < 500, f"bogus attachment returned {resp.status}"
+    """Attachment ids are guessable; a bad id must 404, not 500.
+
+    Fetched from inside the page so the check works on networks that TLS-intercept
+    (Playwright's Node-side client would fail the handshake; Chrome succeeds).
+    """
+    ui.page.goto(f"{ui.settings.base_url}/jira/for-you", wait_until="domcontentloaded")
+    status = ui.page.evaluate(
+        """async () => {
+             try {
+               const r = await fetch('/rest/api/3/attachment/999999999', {headers: {Accept: 'application/json'}});
+               return r.status;
+             } catch (e) { return 0; }
+           }"""
+    )
+    assert status, "the attachment request never completed from inside the page"
+    assert status < 500, f"bogus attachment returned {status}"

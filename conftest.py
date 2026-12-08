@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
+from playwright.sync_api import Error as PlaywrightError
 
 from jira_testkit import browser as bm
 from jira_testkit.api import JiraApi, api_client
@@ -77,11 +78,21 @@ def playwright_instance() -> Iterator[Playwright]:
         yield pw
 
 
+# If the browser goes away mid-run, every later test fails with TargetClosedError and
+# buries the real cause. Track it and stop with one sentence instead of eighty failures.
+_BROWSER = {"closed": False}
+
+
 @pytest.fixture(scope="session")
 def browser(playwright_instance: Playwright, settings: Settings) -> Iterator[Browser]:
+    _BROWSER["closed"] = False
     b = bm.launch(playwright_instance, settings)
+    b.on("disconnected", lambda *_: _BROWSER.update(closed=True))
     yield b
-    b.close()
+    try:
+        b.close()
+    except Exception:  # noqa: BLE001 - already gone
+        pass
 
 
 @pytest.fixture()
@@ -93,13 +104,41 @@ def context(browser: Browser, settings: Settings) -> Iterator[BrowserContext]:
     ctx.close()
 
 
+def _session_ok_in_browser(browser: Browser, settings: Settings) -> bool:
+    """Fallback check performed inside Chrome, for networks with a proxy CA.
+
+    Playwright's request client runs in the Node driver and uses Node's CA list, so on
+    a TLS-inspecting network it cannot even connect. Chrome trusts the corporate root
+    through the OS keychain, so ask from inside a page instead.
+    """
+    ctx = bm.context(browser, settings, storage_state=str(STATE_PATH), use_state=False)
+    try:
+        page = ctx.new_page()
+        page.goto(f"{settings.base_url}/jira/for-you", wait_until="domcontentloaded", timeout=60000)
+        status = page.evaluate(
+            """async () => {
+                 try {
+                   const r = await fetch('/rest/api/3/myself', {headers: {Accept: 'application/json'}});
+                   return r.status;
+                 } catch (e) { return 0; }
+               }"""
+        )
+        return status == 200
+    except Exception:  # noqa: BLE001 - unreachable, not a session verdict
+        return False
+    finally:
+        ctx.close()
+
+
 @pytest.fixture(scope="session")
-def session_valid(playwright_instance: Playwright, settings: Settings) -> bool:
+def session_valid(playwright_instance: Playwright, settings: Settings, browser: Browser) -> bool:
     """Is the saved cookie jar still accepted by the server?
 
     A single authenticated REST call answers it. Jira revokes session tokens
     server-side (e.g. after a real logout), so a state file can look fine on disk
-    and still be worthless - worth one request to distinguish.
+    and still be worthless - worth one request to distinguish. If the Node driver
+    cannot reach the site at all (proxy certificate), the same question is asked
+    from inside the browser before concluding anything.
     """
     if not STATE_PATH.exists():
         return False
@@ -107,10 +146,13 @@ def session_valid(playwright_instance: Playwright, settings: Settings) -> bool:
         base_url=settings.base_url,
         extra_http_headers={"Accept": "application/json"},
         storage_state=str(STATE_PATH),
+        ignore_https_errors=settings.ignore_https_errors,
     )
     try:
         return ctx.get("/rest/api/3/myself").status == 200
-    except Exception:  # noqa: BLE001 - unreachable site, not a session problem
+    except PlaywrightError as exc:
+        if "certificate" in str(exc).lower() or "ssl" in str(exc).lower():
+            return _session_ok_in_browser(browser, settings)
         return False
     finally:
         ctx.dispose()
@@ -118,6 +160,12 @@ def session_valid(playwright_instance: Playwright, settings: Settings) -> bool:
 
 @pytest.fixture()
 def page(context: BrowserContext, settings: Settings, session_valid: bool) -> Iterator[Page]:
+    if _BROWSER["closed"]:
+        pytest.exit(
+            "the browser was closed during the run. A headed run opens real Chrome windows - "
+            "closing them kills every following test. Re-run and leave the windows alone.",
+            returncode=1,
+        )
     if not session_valid:
         pytest.skip(
             "the saved session in .auth/state.json is expired or revoked "
